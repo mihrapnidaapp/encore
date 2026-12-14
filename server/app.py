@@ -24,7 +24,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 KEY = os.environ.get("ENCORE_KEY", "")
 WORK = Path(os.environ.get("ENCORE_WORK", tempfile.gettempdir())) / "encore-jobs"
 WORK.mkdir(parents=True, exist_ok=True)
@@ -75,6 +75,67 @@ def video_id(text: str) -> str:
     return m.group(1)
 
 
+# YouTube answers differently for each app it thinks is asking ("player client").
+# From cloud servers some clients are blocked, so they are tried one by one, and the
+# first one that works is remembered for the next requests.
+# None means yt-dlp's own default choice.
+CLIENTS = [None, "tv_simply", "tv", "web_safari", "mweb", "android_vr", "ios", "web_embedded"]
+_extra = [c.strip() for c in os.environ.get("YT_CLIENTS", "").split(",") if c.strip()]
+if _extra:
+    CLIENTS = _extra + [c for c in CLIENTS if c not in _extra]
+GOOD_CLIENT = {"name": "unset"}
+
+
+class Collect:
+    """A yt-dlp logger that keeps warnings and errors, so failures can be explained."""
+
+    def __init__(self):
+        self.lines = []
+
+    def debug(self, msg):
+        pass
+
+    def info(self, msg):
+        pass
+
+    def warning(self, msg):
+        self.lines.append("WARNING: " + str(msg))
+
+    def error(self, msg):
+        self.lines.append(str(msg))
+
+
+def client_order():
+    good = GOOD_CLIENT["name"]
+    if good == "unset" or good not in CLIENTS:
+        return list(CLIENTS)
+    return [good] + [c for c in CLIENTS if c != good]
+
+
+def client_args(client):
+    if not client:
+        return {}
+    return {"extractor_args": {"youtube": {"player_client": [client]}}}
+
+
+def with_clients(work):
+    """Runs work(extra_options) with each player client until one works."""
+    errors = []
+    for client in client_order():
+        try:
+            result = work(client_args(client))
+            GOOD_CLIENT["name"] = client
+            return result
+        except yt_dlp.utils.DownloadCancelled:
+            raise
+        except Exception as e:  # yt-dlp raises many kinds of errors
+            text = str(e)
+            errors.append(f"{client or 'default'}: {text}")
+            if "Private video" in text or "Video unavailable" in text:
+                break
+    raise RuntimeError(errors[-1] if len(errors) == 1 else " | ".join(errors))
+
+
 def ydl_options(extra=None):
     opts = {
         "quiet": True,
@@ -99,16 +160,33 @@ def ydl_options(extra=None):
     return opts
 
 
+def extract(vid, extra=None):
+    def work(client_opts):
+        log = Collect()
+        opts = ydl_options({"skip_download": True, "logger": log, "no_warnings": False, **client_opts})
+        opts.update(extra or {})
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                data = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False)
+        except Exception as e:
+            hints = [l for l in log.lines if "WARNING" in l][-2:]
+            raise RuntimeError(" ".join([str(e)] + hints)) from e
+        if not data.get("formats"):
+            raise RuntimeError("No formats were returned.")
+        return data
+    return with_clients(work)
+
+
 def explain(error: Exception) -> str:
     text = re.sub(r"\x1b\[[0-9;]*m", "", str(error)).replace("ERROR: ", "").strip()
-    if "Sign in to confirm" in text or "not a bot" in text:
-        return ("YouTube asked the server to sign in (bot check). Add your YouTube cookies to the "
-                "server (see the setup guide), then try again.")
     if "Private video" in text:
         return "This video is private."
     if "Video unavailable" in text:
         return "This video is not available."
-    return text[:400] or "The download failed."
+    if "Sign in to confirm" in text or "not a bot" in text:
+        return ("YouTube asked the server to sign in (bot check). Add your YouTube cookies to the "
+                "server (see the setup guide), then try again.")
+    return text[:600] or "The download failed."
 
 
 # ---------------------------------------------------------------- info
@@ -116,7 +194,31 @@ def explain(error: Exception) -> str:
 @app.get("/health")
 def health():
     return {"ok": True, "version": VERSION, "ytdlp": yt_dlp.version.__version__,
-            "cookies": bool(COOKIES), "proxy": bool(PROXY)}
+            "cookies": bool(COOKIES), "proxy": bool(PROXY), "client": GOOD_CLIENT["name"] or "default"}
+
+
+@app.get("/diag")
+def diag(request: Request, url: str = "dQw4w9WgXcQ"):
+    """Tries every player client once and reports which ones work from this server."""
+    check_key(request)
+    vid = video_id(url)
+    report = []
+    for client in CLIENTS:
+        log = Collect()
+        opts = ydl_options({"skip_download": True, "logger": log, "no_warnings": False,
+                            **client_args(client)})
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                data = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False)
+            formats = data.get("formats") or []
+            heights = sorted({f.get("height") for f in formats if f.get("height")})
+            report.append({"client": client or "default", "ok": bool(formats),
+                           "formats": len(formats), "maxHeight": heights[-1] if heights else 0})
+        except Exception as e:
+            report.append({"client": client or "default", "ok": False,
+                           "error": re.sub(r"\x1b\[[0-9;]*m", "", str(e))[:300],
+                           "warnings": [l[:300] for l in log.lines if "WARNING" in l][-3:]})
+    return {"ytdlp": yt_dlp.version.__version__, "results": report}
 
 
 @app.get("/info")
@@ -124,8 +226,7 @@ def info(request: Request, url: str):
     check_key(request)
     vid = video_id(url)
     try:
-        with yt_dlp.YoutubeDL(ydl_options({"skip_download": True})) as ydl:
-            data = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False)
+        data = extract(vid)
     except Exception as e:  # yt-dlp raises many kinds of errors
         raise HTTPException(502, explain(e))
 
@@ -232,15 +333,22 @@ def run_job(job: Job):
         def post_hook(_):
             job.state = "processing"
 
-        opts = ydl_options(format_for(job))
-        opts.update({
-            "outtmpl": str(job.dir / "%(id)s.%(ext)s"),
-            "progress_hooks": [hook],
-            "postprocessor_hooks": [post_hook],
-        })
-        try:
+        def work(client_opts):
+            parts["count"] = 0
+            opts = ydl_options(format_for(job))
+            opts.update(client_opts)
+            opts.update({
+                "outtmpl": str(job.dir / "%(id)s.%(ext)s"),
+                "progress_hooks": [hook],
+                "postprocessor_hooks": [post_hook],
+            })
             with yt_dlp.YoutubeDL(opts) as ydl:
-                ydl.download([f"https://www.youtube.com/watch?v={job.vid}"])
+                code = ydl.download([f"https://www.youtube.com/watch?v={job.vid}"])
+            if code:
+                raise RuntimeError("yt-dlp could not download this video.")
+
+        try:
+            with_clients(work)
             want = ".m4a" if job.kind == "audio" else ".mp4"
             files = sorted(job.dir.glob(f"*{want}"), key=lambda p: p.stat().st_size, reverse=True)
             if not files:
