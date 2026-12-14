@@ -3,6 +3,13 @@ name: Build unsigned IPA
 on:
   push:
     branches: [main]
+    # The web app and the download server do not need a new IPA.
+    paths-ignore:
+      - "web/**"
+      - "server/**"
+      - "docs/**"
+      - "render.yaml"
+      - ".github/workflows/pages.yml"
   workflow_dispatch:
 
 jobs:

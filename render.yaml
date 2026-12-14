@@ -1,0 +1,23 @@
+# Render Blueprint for the Encore download server (free plan).
+# On render.com: New > Blueprint > pick this repo. Render builds server/Dockerfile.
+services:
+  - type: web
+    name: encore-server
+    runtime: docker
+    plan: free
+    rootDir: server
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    # Rebuild only when the server changes, not for app or web app commits.
+    buildFilter:
+      paths:
+        - server/**
+    envVars:
+      # The key the web app must send. Render makes a random one; copy it into Encore's Settings.
+      - key: ENCORE_KEY
+        generateValue: true
+      # Optional. Paste YouTube cookies (Netscape cookies.txt format) if YouTube asks the
+      # server to sign in. Leave empty otherwise.
+      - key: YT_COOKIES
+        sync: false

@@ -73,6 +73,17 @@ Things to know about the build:
   - `TracksView`.
 - **LibraryViews.swift, YouTubeViews.swift, EditViews.swift:** the screens. `EditViews.swift` also holds Settings.
 
+## Web app (`web/`) and download server (`server/`), added 2026-12-14
+The same player as a PWA, so the user needs no Sideloadly. Setup guide: `docs/WEB_APP_SETUP.md` (+ `.html`).
+- **Hosting:** GitHub Pages, https://mihrapnidaapp.github.io/encore/, published by `.github/workflows/pages.yml` on pushes that touch `web/`. `build.yml` ignores `web/`, `server/`, `docs/`, so web changes don't build an IPA.
+- **Release:** `python tools/web_version.py <x.y.z>` (sets `index.html` and the service worker cache name), then push.
+- **Local test:** `python -m http.server 8765` in `web/`. The service worker is skipped on 127.0.0.1/localhost.
+- **Storage:** IndexedDB `encore` (stores `meta` = library JSON, `media` = file blobs by track id, `art` = covers). Settings in localStorage with the iOS key names (`pe.*`, `eq.*`, `crossfade`, ...), plus `serverURL`, `serverKey`, `yt.jobs`.
+- **Modules (`web/js/`):** `main.js` (tabs, page stacks), `library.js`, `player.js` (two `<audio>` + one `<video>`; Web Audio graph made only when EQ or crossfade is on), `youtube.js` (server jobs, resumed after reopening), `tags.js` (ID3v2 and MP4 `ilst` reader), `online.js` (iTunes, LRCLIB, LRC parser), `pages.js`, `tabs.js` (YouTube, Settings), `nowplaying.js`, `ui-common.js`, `util.js`, `icons.js` (inline SVG).
+- **Server:** FastAPI + yt-dlp + ffmpeg + Deno in Docker (`server/Dockerfile`), deployed on Render's free plan from `render.yaml` (Blueprint, rebuilds only for `server/**`). Auth: `ENCORE_KEY` sent as `X-Encore-Key`. Endpoints: `/health`, `/info`, `POST /jobs`, `/jobs/{id}`, `/jobs/{id}/file`, `DELETE /jobs/{id}`, `/relay` (covers/lyrics fallback). Optional `YT_COOKIES` when YouTube asks the server to sign in.
+- **Tested on 2026-12-14** in desktop Chrome against the server running locally (`E:\temp2\encore-venv`): import, tags, play/next/previous, shuffle, EQ, crossfade, A-B loop, lyrics, M4A and 360p MP4 downloads. **Not yet tested:** on the iPhone, and the server on Render (cloud IPs may get YouTube's bot check).
+- **iPhone limits:** no volume slider (read-only in Safari); EQ/crossfade use Web Audio, which may stop when the screen locks; no in-app YouTube browsing (iframe blocked).
+
 ## History and status (as of 2026-11-25)
 - 1.0.0: the first native release.
 - 1.1.x:

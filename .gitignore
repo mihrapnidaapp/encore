@@ -6,3 +6,5 @@ DerivedData/
 Payload/
 dist/
 job.log
+server/cookies.txt
+__pycache__/
