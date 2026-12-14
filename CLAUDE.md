@@ -81,7 +81,12 @@ The same player as a PWA, so the user needs no Sideloadly. Setup guide: `docs/WE
 - **Storage:** IndexedDB `encore` (stores `meta` = library JSON, `media` = file blobs by track id, `art` = covers). Settings in localStorage with the iOS key names (`pe.*`, `eq.*`, `crossfade`, ...), plus `serverURL`, `serverKey`, `yt.jobs`.
 - **Modules (`web/js/`):** `main.js` (tabs, page stacks), `library.js`, `player.js` (two `<audio>` + one `<video>`; Web Audio graph made only when EQ or crossfade is on), `youtube.js` (server jobs, resumed after reopening), `tags.js` (ID3v2 and MP4 `ilst` reader), `online.js` (iTunes, LRCLIB, LRC parser), `pages.js`, `tabs.js` (YouTube, Settings), `nowplaying.js`, `ui-common.js`, `util.js`, `icons.js` (inline SVG).
 - **Server:** FastAPI + yt-dlp + ffmpeg + Deno in Docker (`server/Dockerfile`), deployed on Render's free plan from `render.yaml` (Blueprint, rebuilds only for `server/**`). Auth: `ENCORE_KEY` sent as `X-Encore-Key`. Endpoints: `/health`, `/info`, `POST /jobs`, `/jobs/{id}`, `/jobs/{id}/file`, `DELETE /jobs/{id}`, `/relay` (covers/lyrics fallback). Optional `YT_COOKIES` when YouTube asks the server to sign in.
-- **Tested on 2026-12-14** in desktop Chrome against the server running locally (`E:\temp2\encore-venv`): import, tags, play/next/previous, shuffle, EQ, crossfade, A-B loop, lyrics, M4A and 360p MP4 downloads. **Not yet tested:** on the iPhone, and the server on Render (cloud IPs may get YouTube's bot check).
+- **Tested on 2026-12-14** in desktop Chrome against the server running locally (`E:\temp2\encore-venv`): import, tags, play/next/previous, shuffle, EQ, crossfade, A-B loop, lyrics, M4A and 360p MP4 downloads. **Not yet tested:** on the iPhone.
+- **Render result (2026-12-14): YouTube blocks Render's IP.**
+  - The service `encore-server` (https://encore-server.onrender.com) runs on the free plan. It was made by signing in to Render with Google (mihrapnidaapp), because the user can't log in to GitHub.
+  - It deploys from the public repo URL, so pushes don't deploy it. Use "Manual Deploy › Deploy latest commit" in the Render dashboard.
+  - The server (1.1.0) tries 8 player clients one by one, and `/diag` reports each client's result. All 8 failed from Render with 403 / 429. The same code works from the user's home PC.
+  - **Decision:** the user uses the IPA for YouTube downloads for now. Options not chosen yet: run the server on the home PC behind Tailscale Funnel, or add `YT_COOKIES` (unlikely to help against an IP block).
 - **iPhone limits:** no volume slider (read-only in Safari); EQ/crossfade use Web Audio, which may stop when the screen locks; no in-app YouTube browsing (iframe blocked).
 
 ## History and status (as of 2026-11-25)
